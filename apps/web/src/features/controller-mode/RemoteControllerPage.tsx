@@ -65,7 +65,7 @@ export const RemoteControllerPage: React.FC<RemoteControllerPageProps> = ({
   const isConnected = status === 'connected-p2p' || status === 'connected-relay';
 
   return (
-    <div className="keypad-surface flex min-h-full flex-col items-center justify-between bg-[#0b0f17] px-3 py-4">
+    <div className="keypad-surface flex h-[100dvh] w-full flex-col items-center justify-between overflow-hidden bg-[#0b0f17] px-3 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))]">
       {/* Status Header */}
       <div className="flex w-full max-w-md items-center justify-between rounded-2xl border border-slate-800 bg-slate-900/90 px-3.5 py-2.5">
         <div className="flex items-center gap-2">

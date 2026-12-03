@@ -25,6 +25,25 @@
   user-select: none;
   -webkit-user-select: none;
   -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Keep CheerpJ AWT display cleanly fitted inside our physical or adaptive phone LCD box */
+.emulator-screen-host #cheerpjDisplay {
+  position: relative !important;
+  inset: auto !important;
+  width: 100% !important;
+  height: 100% !important;
+  margin: 0 !important;
+  overflow: hidden !important;
+  background: #000 !important;
+}
+
+.emulator-screen-host #cheerpjDisplay canvas {
+  width: 100% !important;
+  height: 100% !important;
+  object-fit: contain !important;
+  image-rendering: pixelated !important;
 }
 
 /* Subtle LCD scanline overlay when enabled */

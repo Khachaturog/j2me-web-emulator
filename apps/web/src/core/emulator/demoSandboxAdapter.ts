@@ -1,10 +1,11 @@
 import { strToU8, strFromU8 } from 'fflate';
-import type {
-  EmulatorConfig,
-  EmulatorCore,
-  EmulatorStatusEvent,
-  J2MEKeyCode,
-  RmsFileMap,
+import {
+  DEFAULT_EMULATOR_CONFIG,
+  type EmulatorConfig,
+  type EmulatorCore,
+  type EmulatorStatusEvent,
+  type J2MEKeyCode,
+  type RmsFileMap,
 } from './types';
 
 interface SavedProgress {
@@ -44,14 +45,7 @@ export class DemoSandboxAdapter implements EmulatorCore {
   private audioCtx: AudioContext | null = null;
 
   private gameId = 'builtin-demo-bricks';
-  private config: EmulatorConfig = {
-    width: 240,
-    height: 320,
-    fpsLimit: 60,
-    phoneProfile: 'nokia',
-    soundEnabled: true,
-    lcdFilter: false,
-  };
+  private config: EmulatorConfig = { ...DEFAULT_EMULATOR_CONFIG };
 
   private pressedKeys = new Set<J2MEKeyCode>();
   private lastKeyLabel = '—';

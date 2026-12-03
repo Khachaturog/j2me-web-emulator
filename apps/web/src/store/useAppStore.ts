@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import {
   DEFAULT_EMULATOR_CONFIG,
+  estimateDefaultPxPerMm,
   type EmulatorConfig,
   type EmulatorCoreId,
   type GameRecord,
@@ -20,6 +21,7 @@ import {
 
 const GAMEPAD_STORAGE_KEY = 'pocketjava:gamepad-map:v1';
 const HAPTICS_STORAGE_KEY = 'pocketjava:haptics:v1';
+const PX_PER_MM_STORAGE_KEY = 'pocketjava:px-per-mm:v1';
 
 function loadSavedGamepadMap(): GamepadBindingMap {
   try {
@@ -42,6 +44,29 @@ function loadSavedHaptics(): boolean {
     // Ignore
   }
   return true;
+}
+
+function loadSavedPxPerMm(): number {
+  try {
+    const raw = localStorage.getItem(PX_PER_MM_STORAGE_KEY);
+    if (raw) {
+      const num = Number(raw);
+      if (Number.isFinite(num) && num >= 2.5 && num <= 10) return num;
+    }
+  } catch {
+    // Ignore
+  }
+  return estimateDefaultPxPerMm();
+}
+
+function normalizeGameConfig(game: GameRecord): GameRecord {
+  return {
+    ...game,
+    config: {
+      ...DEFAULT_EMULATOR_CONFIG,
+      ...game.config,
+    },
+  };
 }
 
 const BUILTIN_DEMO_GAME: GameRecord = {
@@ -68,6 +93,7 @@ interface AppState {
   gamepadMap: GamepadBindingMap;
   hapticsEnabled: boolean;
   keypadLayout: 'portrait' | 'landscape';
+  physicalPxPerMm: number;
   toastMessage: string | null;
 
   bootstrap: () => Promise<void>;
@@ -84,6 +110,8 @@ interface AppState {
   resetGamepadMap: () => void;
   setHapticsEnabled: (enabled: boolean) => void;
   setKeypadLayout: (layout: 'portrait' | 'landscape') => void;
+  setPhysicalPxPerMm: (pxPerMm: number) => void;
+  resetPhysicalPxPerMm: () => void;
   showToast: (msg: string) => void;
 }
 
@@ -98,6 +126,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   gamepadMap: loadSavedGamepadMap(),
   hapticsEnabled: loadSavedHaptics(),
   keypadLayout: 'portrait',
+  physicalPxPerMm: loadSavedPxPerMm(),
   toastMessage: null,
 
   bootstrap: async () => {
@@ -107,10 +136,10 @@ export const useAppStore = create<AppState>((set, get) => ({
       checkFreeJ2MEJarAvailable(),
     ]);
 
-    let games = existingGames;
+    let games = existingGames.map(normalizeGameConfig);
     if (!games.some((g) => g.id === BUILTIN_DEMO_GAME.id)) {
       await putGame(BUILTIN_DEMO_GAME);
-      games = await listGames();
+      games = (await listGames()).map(normalizeGameConfig);
     }
 
     set({
@@ -123,7 +152,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   refreshGames: async () => {
-    const games = await listGames();
+    const games = (await listGames()).map(normalizeGameConfig);
     set({ games });
   },
 
@@ -138,7 +167,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       added += 1;
     }
     if (added > 0) {
-      const games = await listGames();
+      const games = (await listGames()).map(normalizeGameConfig);
       set({ games });
       get().showToast(`Добавлено игр: ${added}`);
     }
@@ -147,7 +176,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   removeGame: async (id) => {
     await deleteGame(id);
-    const games = await listGames();
+    const games = (await listGames()).map(normalizeGameConfig);
     set((s) => ({
       games,
       activeGameId: s.activeGameId === id ? null : s.activeGameId,
@@ -159,10 +188,10 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (!target) return;
     const updated: GameRecord = {
       ...target,
-      config: { ...target.config, ...patch },
+      config: { ...DEFAULT_EMULATOR_CONFIG, ...target.config, ...patch },
     };
     await putGame(updated);
-    const games = await listGames();
+    const games = (await listGames()).map(normalizeGameConfig);
     set({ games });
   },
 
@@ -171,8 +200,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (!target) return;
     const updated: GameRecord = { ...target, lastPlayedAt: Date.now() };
     await putGame(updated);
-    const games = await listGames();
-    // Auto-select appropriate core: built-in demo uses sandbox-demo; real jar uses freej2me if selected/available
+    const games = (await listGames()).map(normalizeGameConfig);
     const nextCore: EmulatorCoreId = target.isBuiltInDemo
       ? 'sandbox-demo'
       : get().freeJ2meAvailable
@@ -217,6 +245,17 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   setKeypadLayout: (layout) => set({ keypadLayout: layout }),
+
+  setPhysicalPxPerMm: (pxPerMm) => {
+    const clamped = Math.max(2.5, Math.min(10, pxPerMm));
+    localStorage.setItem(PX_PER_MM_STORAGE_KEY, String(clamped));
+    set({ physicalPxPerMm: clamped });
+  },
+
+  resetPhysicalPxPerMm: () => {
+    localStorage.removeItem(PX_PER_MM_STORAGE_KEY);
+    set({ physicalPxPerMm: estimateDefaultPxPerMm() });
+  },
 
   showToast: (msg) => {
     set({ toastMessage: msg });

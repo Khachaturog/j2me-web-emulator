@@ -8,7 +8,11 @@ import type {
 
 declare global {
   interface Window {
-    cheerpjInit?: (options?: { version?: number; status?: 'default' | 'splash' | 'none' }) => Promise<void>;
+    cheerpjInit?: (options?: {
+      version?: number;
+      status?: 'default' | 'splash' | 'none';
+      disableScaling?: boolean;
+    }) => Promise<void>;
     cheerpjCreateDisplay?: (width: number, height: number, parent?: HTMLElement) => HTMLElement;
     cheerpjRunJar?: (jarPath: string, ...args: string[]) => Promise<number>;
     cheerpOSAddStringFile?: (path: string, content: string | Uint8Array) => void;
@@ -46,6 +50,7 @@ const KEY_TO_AWT: Record<J2MEKeyCode, { key: string; code: string; keyCode: numb
 
 let cheerpjInitialized = false;
 let cheerpjLoadingPromise: Promise<void> | null = null;
+let sharedDisplayEl: HTMLElement | null = null;
 
 function loadCheerpJScript(): Promise<void> {
   if (cheerpjInitialized && window.cheerpjInit) return Promise.resolve();
@@ -81,7 +86,7 @@ export async function checkFreeJ2MEJarAvailable(): Promise<boolean> {
 
 export class FreeJ2MEAdapter implements EmulatorCore {
   readonly id = 'freej2me-cheerpj' as const;
-  readonly displayName = 'FreeJ2ME (CheerpJ WASM)';
+  readonly displayName = 'FreeJ2ME-Plus (CheerpJ WASM)';
   readonly supportsRealJar = true;
 
   onStatusChange?: (status: EmulatorStatusEvent) => void;
@@ -101,7 +106,7 @@ export class FreeJ2MEAdapter implements EmulatorCore {
     this.container = container;
     this.emitStatus({
       state: 'initializing',
-      message: 'Проверка наличия freej2me.jar...',
+      message: 'Проверка наличия FreeJ2ME-Plus...',
       progress: 10,
     });
 
@@ -110,7 +115,7 @@ export class FreeJ2MEAdapter implements EmulatorCore {
       this.emitStatus({
         state: 'error',
         message:
-          'Не найден файл public/emulators/freej2me/freej2me.jar. Поместите собранный freej2me.jar в apps/web/public/emulators/freej2me/ или переключитесь на встроенный движок «Demo Sandbox» в настройках.',
+          'Не найден файл public/emulators/freej2me/freej2me.jar. Поместите FreeJ2ME-Plus JAR или переключитесь на Demo Sandbox.',
       });
       throw new Error('FREEJ2ME_JAR_MISSING');
     }
@@ -146,23 +151,29 @@ export class FreeJ2MEAdapter implements EmulatorCore {
 
     this.emitStatus({
       state: 'loading',
-      message: 'Монтирование .jar и подготовка экрана...',
+      message: 'Запуск FreeJ2ME-Plus и загрузка .jar...',
       progress: 65,
     });
 
     this.container.innerHTML = '';
     const host = document.createElement('div');
-    host.className = 'w-full h-full flex items-center justify-center relative';
+    host.className = 'w-full h-full flex items-center justify-center relative overflow-hidden';
     this.container.appendChild(host);
 
-    if (window.cheerpjCreateDisplay) {
-      this.displayEl = window.cheerpjCreateDisplay(config.width, config.height, host);
+    // CheerpJ keeps #cheerpjDisplay as a singleton across runs; re-attach if already created
+    const existingDisplay =
+      sharedDisplayEl ?? (document.getElementById('cheerpjDisplay') as HTMLElement | null);
+    if (existingDisplay) {
+      host.appendChild(existingDisplay);
+      this.displayEl = existingDisplay;
+    } else if (window.cheerpjCreateDisplay) {
+      this.displayEl = window.cheerpjCreateDisplay(-1, -1, host);
+      sharedDisplayEl = this.displayEl;
     }
 
     const virtualJarPath = `/str/${gameId}.jar`;
     window.cheerpOSAddStringFile?.(virtualJarPath, jarBytes);
 
-    // Pre-seed known RMS files if provided
     if (initialRms && window.cheerpOSAddStringFile) {
       for (const [relPath, bytes] of Object.entries(initialRms)) {
         window.cheerpOSAddStringFile(`/str/rms_${gameId}_${relPath}`, bytes);
@@ -171,16 +182,17 @@ export class FreeJ2MEAdapter implements EmulatorCore {
 
     this.emitStatus({
       state: 'running',
-      message: 'FreeJ2ME запущен',
+      message: 'FreeJ2ME-Plus запущен',
       progress: 100,
     });
 
-    // Launch FreeJ2ME asynchronously (cheerpjRunJar resolves when JVM exits)
+    // FreeJ2ME-Plus CLI: freej2me.jar <jar-uri> <fullscreen: 1|0> <width> <height> <scale>
     if (window.cheerpjRunJar) {
       void window
         .cheerpjRunJar(
           `/app${FREEJ2ME_JAR_URL}`,
           `file://${virtualJarPath}`,
+          '1',
           String(config.width),
           String(config.height),
           '1'
@@ -250,7 +262,7 @@ export class FreeJ2MEAdapter implements EmulatorCore {
 
   resume(): void {
     this.paused = false;
-    this.emitStatus({ state: 'running', message: 'FreeJ2ME запущен' });
+    this.emitStatus({ state: 'running', message: 'FreeJ2ME-Plus запущен' });
   }
 
   async stop(): Promise<void> {
@@ -264,6 +276,10 @@ export class FreeJ2MEAdapter implements EmulatorCore {
         this.onRmsChanged?.(this.currentGameId, rms);
       }
     }
+    // Detach shared CheerpJ display safely before clearing container
+    if (sharedDisplayEl && sharedDisplayEl.parentElement) {
+      sharedDisplayEl.parentElement.removeChild(sharedDisplayEl);
+    }
     if (this.container) {
       this.container.innerHTML = '';
     }
@@ -275,8 +291,6 @@ export class FreeJ2MEAdapter implements EmulatorCore {
   async exportRms(gameId: string): Promise<RmsFileMap> {
     const result: RmsFileMap = {};
     if (!window.cjFileBlob) return result;
-    // CheerpJ persists FreeJ2ME's `/files/rms/<game>` into IndexedDB.
-    // Attempt reading standard FreeJ2ME config/RMS files if present.
     const candidates = [
       `/files/rms/${gameId}/rms.dat`,
       `/files/config/${gameId}/game.conf`,

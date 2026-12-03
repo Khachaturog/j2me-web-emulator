@@ -72,9 +72,13 @@ export type PhoneProfile =
   | 'siemens'
   | 'motorola';
 
+export type ScreenSizeMode = 'physical' | 'adaptive';
+
 export interface EmulatorConfig {
   width: number;
   height: number;
+  diagonalInches: number;
+  screenSizeMode: ScreenSizeMode;
   fpsLimit: number;
   phoneProfile: PhoneProfile;
   soundEnabled: boolean;
@@ -84,22 +88,117 @@ export interface EmulatorConfig {
 export const DEFAULT_EMULATOR_CONFIG: EmulatorConfig = {
   width: 240,
   height: 320,
+  diagonalInches: 2.0, // Nokia 5300 XpressMusic
+  screenSizeMode: 'physical',
   fpsLimit: 60,
   phoneProfile: 'nokia',
   soundEnabled: true,
   lcdFilter: false,
 };
 
-export const RESOLUTION_PRESETS: Array<{ label: string; width: number; height: number }> = [
-  { label: '128×160 (Nokia S40 / K310)', width: 128, height: 160 },
-  { label: '176×208 (Nokia S60)', width: 176, height: 208 },
-  { label: '176×220 (Sony Ericsson K750)', width: 176, height: 220 },
-  { label: '240×320 (Классика QVGA)', width: 240, height: 320 },
-  { label: '320×240 (Горизонтальный)', width: 320, height: 240 },
+export interface PhoneScreenPreset {
+  id: string;
+  label: string;
+  shortLabel: string;
+  width: number;
+  height: number;
+  diagonalInches: number;
+  phoneProfile: PhoneProfile;
+}
+
+export const RESOLUTION_PRESETS: PhoneScreenPreset[] = [
+  {
+    id: 'nokia-5300-portrait',
+    label: 'Nokia 5300 XpressMusic • 2.0" (240×320)',
+    shortLabel: 'Nokia 5300 (2.0" 240×320)',
+    width: 240,
+    height: 320,
+    diagonalInches: 2.0,
+    phoneProfile: 'nokia',
+  },
+  {
+    id: 'nokia-5300-landscape',
+    label: 'Nokia 5300 (Альбомный) • 2.0" (320×240)',
+    shortLabel: 'Nokia 5300 (2.0" 320×240)',
+    width: 320,
+    height: 240,
+    diagonalInches: 2.0,
+    phoneProfile: 'nokia',
+  },
+  {
+    id: 'se-k750i',
+    label: 'Sony Ericsson K750i / W800i • 1.8" (176×220)',
+    shortLabel: 'SE K750i (1.8" 176×220)',
+    width: 176,
+    height: 220,
+    diagonalInches: 1.8,
+    phoneProfile: 'sony-ericsson',
+  },
+  {
+    id: 'nokia-s40',
+    label: 'Nokia 3110c / 6230i • 1.8" (128×160)',
+    shortLabel: 'Nokia S40 (1.8" 128×160)',
+    width: 128,
+    height: 160,
+    diagonalInches: 1.8,
+    phoneProfile: 'nokia',
+  },
+  {
+    id: 'nokia-n70',
+    label: 'Nokia N70 / 6600 (S60) • 2.1" (176×208)',
+    shortLabel: 'Nokia N70 (2.1" 176×208)',
+    width: 176,
+    height: 208,
+    diagonalInches: 2.1,
+    phoneProfile: 'nokia',
+  },
+  {
+    id: 'nokia-n73',
+    label: 'Nokia N73 / SE K800i • 2.4" (240×320)',
+    shortLabel: 'Nokia N73 (2.4" 240×320)',
+    width: 240,
+    height: 320,
+    diagonalInches: 2.4,
+    phoneProfile: 'nokia',
+  },
 ];
 
+/**
+ * Computes physical screen width and height in millimeters from resolution & diagonal in inches.
+ */
+export function getPhysicalSizeMm(
+  width: number,
+  height: number,
+  diagonalInches: number
+): { widthMm: number; heightMm: number } {
+  const diagPx = Math.hypot(width, height);
+  const diagMm = diagonalInches * 25.4;
+  return {
+    widthMm: (diagMm * width) / diagPx,
+    heightMm: (diagMm * height) / diagPx,
+  };
+}
+
+/**
+ * Estimates real CSS pixels per physical millimeter for the current device.
+ * Standard CSS defines 1mm = 3.78px (96dpi), whereas modern smartphones (iPhone/Android)
+ * typically sit around ~5.4–6.1 CSS px/mm and Retina laptops around ~4.8–5.2 CSS px/mm.
+ */
+export function estimateDefaultPxPerMm(): number {
+  if (typeof window === 'undefined') return 3.78;
+  const dpr = window.devicePixelRatio || 1;
+  const isCoarsePointer = window.matchMedia?.('(pointer: coarse)').matches ?? false;
+  if (isCoarsePointer) {
+    if (dpr >= 3) return 5.95; // Modern iPhone / high-DPI Android (~450-460 PPI @ 3x)
+    if (dpr >= 2) return 5.25; // Standard Retina mobile (~326 PPI @ 2x)
+    return 4.4;
+  }
+  if (dpr >= 2) return 4.9; // MacBook / HiDPI laptop
+  return 3.78; // Standard 96-DPI desktop display
+}
+
 export interface GameRecord {
-  id: string; // SHA-256 hex of jar bytes (or "builtin-demo-snake")
+  id: string; // SHA-256 hex of jar bytes (or "builtin-demo-bricks")
   name: string;
   vendor: string;
   version: string;

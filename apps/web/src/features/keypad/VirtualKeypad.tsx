@@ -38,7 +38,7 @@ export const VirtualKeypad: React.FC<VirtualKeypadProps> = ({
   hapticsEnabled,
   layout,
 }) => {
-  const { trigger } = useWebHaptics();
+  const { trigger, isSupported } = useWebHaptics();
   const pointerToKey = useRef<Map<number, J2MEKeyCode>>(new Map());
   const dpadRef = useRef<HTMLDivElement | null>(null);
   const [activeKeys, setActiveKeys] = useState<Set<J2MEKeyCode>>(() => new Set());
@@ -47,7 +47,7 @@ export const VirtualKeypad: React.FC<VirtualKeypadProps> = ({
     (strength: 'light' | 'medium') => {
       if (!hapticsEnabled) return;
       try {
-        trigger(strength === 'light' ? 12 : 24);
+        void trigger(strength === 'light' ? 'selection' : 'medium');
       } catch {
         // Ignore on unsupported contexts
       }
@@ -74,11 +74,16 @@ export const VirtualKeypad: React.FC<VirtualKeypadProps> = ({
       pointerToKey.current.set(pointerId, code);
       if (!alreadyHeld) {
         onKeyDown(code);
-        fireHaptic(strength);
+        // On Android (Vibration API), fire immediately on pointerdown.
+        // On iOS Safari, web-haptics uses a hidden <input type="checkbox" switch> click
+        // which MUST execute inside a trusted native `onClick` event (no preventDefault on pointerdown).
+        if (isSupported) {
+          fireHaptic(strength);
+        }
       }
       syncVisualActive();
     },
-    [fireHaptic, onKeyDown, onKeyUp, syncVisualActive]
+    [fireHaptic, isSupported, onKeyDown, onKeyUp, syncVisualActive]
   );
 
   const releasePointer = useCallback(
@@ -116,7 +121,7 @@ export const VirtualKeypad: React.FC<VirtualKeypadProps> = ({
     const dx = clientX - cx;
     const dy = clientY - cy;
     const dist = Math.hypot(dx, dy);
-    if (dist < rect.width * 0.19) return 'FIRE';
+    if (dist < rect.width * 0.2) return 'FIRE';
     if (Math.abs(dx) > Math.abs(dy)) {
       return dx < 0 ? 'LEFT' : 'RIGHT';
     }
@@ -124,8 +129,12 @@ export const VirtualKeypad: React.FC<VirtualKeypadProps> = ({
   };
 
   const handleDpadDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    e.preventDefault();
-    e.currentTarget.setPointerCapture(e.pointerId);
+    // Do NOT call e.preventDefault() here so iOS Safari still fires trusted `onClick` for web-haptics
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore if pointer capture is unavailable
+    }
     const key = resolveDpadKey(e.clientX, e.clientY);
     pressPointerKey(e.pointerId, key, key === 'FIRE' ? 'medium' : 'light');
   };
@@ -138,23 +147,36 @@ export const VirtualKeypad: React.FC<VirtualKeypadProps> = ({
   };
 
   const handleDpadUp = (e: React.PointerEvent<HTMLDivElement>) => {
-    e.preventDefault();
     releasePointer(e.pointerId);
+  };
+
+  const handleDpadClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (!isSupported) {
+      const key = resolveDpadKey(e.clientX, e.clientY);
+      fireHaptic(key === 'FIRE' ? 'medium' : 'light');
+    }
   };
 
   const makeKeyHandlers = (code: J2MEKeyCode, strength: 'light' | 'medium' = 'light') => ({
     onPointerDown: (e: React.PointerEvent<HTMLButtonElement>) => {
-      e.preventDefault();
-      e.currentTarget.setPointerCapture(e.pointerId);
+      // No e.preventDefault() and no setPointerCapture on regular buttons —
+      // CSS touch-action: none handles scroll/zoom while preserving pure native iOS `click`
+      // events required by web-haptics' hidden <input type="checkbox" switch> Taptic Engine trigger.
       pressPointerKey(e.pointerId, code, strength);
     },
     onPointerUp: (e: React.PointerEvent<HTMLButtonElement>) => {
-      e.preventDefault();
+      releasePointer(e.pointerId);
+    },
+    onPointerLeave: (e: React.PointerEvent<HTMLButtonElement>) => {
       releasePointer(e.pointerId);
     },
     onPointerCancel: (e: React.PointerEvent<HTMLButtonElement>) => {
-      e.preventDefault();
       releasePointer(e.pointerId);
+    },
+    onClick: () => {
+      if (!isSupported) {
+        fireHaptic(strength);
+      }
     },
   });
 
@@ -172,33 +194,35 @@ export const VirtualKeypad: React.FC<VirtualKeypadProps> = ({
       onPointerMove={handleDpadMove}
       onPointerUp={handleDpadUp}
       onPointerCancel={handleDpadUp}
-      className="keypad-surface relative mx-auto h-36 w-36 rounded-full border-2 border-slate-700/90 bg-gradient-to-b from-slate-800 to-slate-900 shadow-inner"
+      onClick={handleDpadClick}
+      className="keypad-surface relative mx-auto h-28 w-28 sm:h-32 sm:w-32 rounded-full border-2 border-slate-700/90 bg-gradient-to-b from-slate-800 to-slate-900 shadow-inner"
       aria-label="Крестовина D-Pad"
+      role="group"
     >
       {/* Directional indicators */}
       <div
-        className={`pointer-events-none absolute top-2 left-1/2 -translate-x-1/2 text-xs font-bold ${
+        className={`pointer-events-none absolute top-1.5 left-1/2 -translate-x-1/2 text-[11px] font-bold ${
           activeKeys.has('UP') ? 'text-emerald-400 scale-125' : 'text-slate-400'
         }`}
       >
         ▲
       </div>
       <div
-        className={`pointer-events-none absolute bottom-2 left-1/2 -translate-x-1/2 text-xs font-bold ${
+        className={`pointer-events-none absolute bottom-1.5 left-1/2 -translate-x-1/2 text-[11px] font-bold ${
           activeKeys.has('DOWN') ? 'text-emerald-400 scale-125' : 'text-slate-400'
         }`}
       >
         ▼
       </div>
       <div
-        className={`pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-xs font-bold ${
+        className={`pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 text-[11px] font-bold ${
           activeKeys.has('LEFT') ? 'text-emerald-400 scale-125' : 'text-slate-400'
         }`}
       >
         ◀
       </div>
       <div
-        className={`pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-xs font-bold ${
+        className={`pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[11px] font-bold ${
           activeKeys.has('RIGHT') ? 'text-emerald-400 scale-125' : 'text-slate-400'
         }`}
       >
@@ -207,7 +231,7 @@ export const VirtualKeypad: React.FC<VirtualKeypadProps> = ({
 
       {/* Center OK / FIRE button */}
       <div
-        className={`pointer-events-none absolute left-1/2 top-1/2 flex h-12 w-12 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border-2 text-xs font-bold ${
+        className={`pointer-events-none absolute left-1/2 top-1/2 flex h-10 w-10 sm:h-11 sm:w-11 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border-2 text-[11px] font-bold ${
           activeKeys.has('FIRE')
             ? 'border-emerald-400 bg-emerald-500/35 text-emerald-100'
             : 'border-slate-600 bg-slate-950/90 text-slate-200'
@@ -220,13 +244,13 @@ export const VirtualKeypad: React.FC<VirtualKeypadProps> = ({
 
   if (layout === 'landscape') {
     return (
-      <div className="keypad-surface grid w-full max-w-3xl grid-cols-[1fr_auto_1fr] items-center gap-3 rounded-2xl border border-slate-800 bg-slate-900/80 p-3">
+      <div className="keypad-surface mx-auto grid w-full max-w-3xl grid-cols-[1fr_auto_1fr] items-center gap-2 rounded-2xl border border-slate-800 bg-slate-900/90 p-2">
         {/* Left side: Soft Left + D-Pad */}
-        <div className="flex flex-col items-center gap-2">
+        <div className="flex flex-col items-center gap-1.5">
           <button
             type="button"
             {...makeKeyHandlers('SOFT_LEFT', 'medium')}
-            className={btnClass('SOFT_LEFT', 'w-28 rounded-lg border px-3 py-1.5 text-xs font-semibold')}
+            className={btnClass('SOFT_LEFT', 'w-24 rounded-lg border px-2 py-1 text-[11px] font-semibold')}
           >
             Левый софт
           </button>
@@ -234,39 +258,39 @@ export const VirtualKeypad: React.FC<VirtualKeypadProps> = ({
         </div>
 
         {/* Center mini quick-keys */}
-        <div className="flex flex-col gap-2">
+        <div className="flex flex-col gap-1.5">
           <button
             type="button"
             {...makeKeyHandlers('STAR', 'light')}
-            className={btnClass('STAR', 'h-10 w-10 rounded-lg border text-sm font-bold')}
+            className={btnClass('STAR', 'h-9 w-9 rounded-lg border text-sm font-bold')}
           >
             *
           </button>
           <button
             type="button"
             {...makeKeyHandlers('NUM_0', 'light')}
-            className={btnClass('NUM_0', 'h-10 w-10 rounded-lg border text-sm font-bold')}
+            className={btnClass('NUM_0', 'h-9 w-9 rounded-lg border text-sm font-bold')}
           >
             0
           </button>
           <button
             type="button"
             {...makeKeyHandlers('POUND', 'light')}
-            className={btnClass('POUND', 'h-10 w-10 rounded-lg border text-sm font-bold')}
+            className={btnClass('POUND', 'h-9 w-9 rounded-lg border text-sm font-bold')}
           >
             #
           </button>
         </div>
 
         {/* Right side: Soft Right + Action + 1-9 */}
-        <div className="flex flex-col items-center gap-2">
-          <div className="flex gap-2">
+        <div className="flex flex-col items-center gap-1.5">
+          <div className="flex gap-1.5">
             <button
               type="button"
               {...makeKeyHandlers('FIRE', 'medium')}
               className={btnClass(
                 'FIRE',
-                'w-20 rounded-lg border px-3 py-1.5 text-xs font-bold text-emerald-300'
+                'w-16 rounded-lg border px-2 py-1 text-[11px] font-bold text-emerald-300'
               )}
             >
               Огонь
@@ -274,12 +298,12 @@ export const VirtualKeypad: React.FC<VirtualKeypadProps> = ({
             <button
               type="button"
               {...makeKeyHandlers('SOFT_RIGHT', 'medium')}
-              className={btnClass('SOFT_RIGHT', 'w-28 rounded-lg border px-3 py-1.5 text-xs font-semibold')}
+              className={btnClass('SOFT_RIGHT', 'w-24 rounded-lg border px-2 py-1 text-[11px] font-semibold')}
             >
               Правый софт
             </button>
           </div>
-          <div className="grid grid-cols-3 gap-1.5">
+          <div className="grid grid-cols-3 gap-1">
             {T9_ROWS.slice(0, 3)
               .flat()
               .map((k) => (
@@ -289,11 +313,11 @@ export const VirtualKeypad: React.FC<VirtualKeypadProps> = ({
                   {...makeKeyHandlers(k.code, 'light')}
                   className={btnClass(
                     k.code,
-                    'flex h-10 w-14 flex-col items-center justify-center rounded-lg border leading-none'
+                    'flex h-9 w-12 flex-col items-center justify-center rounded-lg border leading-none'
                   )}
                 >
-                  <span className="text-sm font-bold">{k.label}</span>
-                  <span className="text-[9px] text-slate-400">{k.sub}</span>
+                  <span className="text-xs font-bold">{k.label}</span>
+                  <span className="text-[8px] text-slate-400">{k.sub}</span>
                 </button>
               ))}
           </div>
@@ -302,44 +326,44 @@ export const VirtualKeypad: React.FC<VirtualKeypadProps> = ({
     );
   }
 
-  // Classic Portrait Phone Keypad
+  // Classic Portrait Phone Keypad (compact so buttons ALWAYS fit first in browser & PWA)
   return (
-    <div className="keypad-surface mx-auto w-full max-w-[340px] rounded-3xl border border-slate-800 bg-slate-900/90 p-3 shadow-2xl">
+    <div className="keypad-surface mx-auto w-full max-w-[340px] rounded-2xl border border-slate-800 bg-slate-900/95 p-2.5 shadow-2xl">
       {/* Top cluster: Soft Left — D-Pad — Soft Right */}
-      <div className="mb-3 grid grid-cols-[1fr_auto_1fr] items-center gap-2">
-        <div className="flex flex-col gap-2">
+      <div className="mb-2 grid grid-cols-[1fr_auto_1fr] items-center gap-2">
+        <div className="flex flex-col gap-1">
           <button
             type="button"
             {...makeKeyHandlers('SOFT_LEFT', 'medium')}
             className={btnClass(
               'SOFT_LEFT',
-              'flex h-11 items-center justify-center rounded-xl border text-xs font-semibold'
+              'flex h-10 items-center justify-center rounded-xl border text-xs font-semibold'
             )}
           >
             —
           </button>
-          <span className="text-center text-[10px] text-slate-500">Меню / Выб.</span>
+          <span className="text-center text-[10px] leading-none text-slate-500">Меню / Выб.</span>
         </div>
 
         {dpadWidget}
 
-        <div className="flex flex-col gap-2">
+        <div className="flex flex-col gap-1">
           <button
             type="button"
             {...makeKeyHandlers('SOFT_RIGHT', 'medium')}
             className={btnClass(
               'SOFT_RIGHT',
-              'flex h-11 items-center justify-center rounded-xl border text-xs font-semibold'
+              'flex h-10 items-center justify-center rounded-xl border text-xs font-semibold'
             )}
           >
             —
           </button>
-          <span className="text-center text-[10px] text-slate-500">Сохр. / Назад</span>
+          <span className="text-center text-[10px] leading-none text-slate-500">Сохр. / Назад</span>
         </div>
       </div>
 
       {/* Classic 3x4 T9 Grid */}
-      <div className="grid grid-cols-3 gap-2">
+      <div className="grid grid-cols-3 gap-1.5">
         {T9_ROWS.flat().map((k) => (
           <button
             key={k.code}
@@ -347,11 +371,11 @@ export const VirtualKeypad: React.FC<VirtualKeypadProps> = ({
             {...makeKeyHandlers(k.code, 'light')}
             className={btnClass(
               k.code,
-              'flex h-12 items-baseline justify-center gap-1.5 rounded-xl border px-2'
+              'flex h-10 sm:h-11 items-baseline justify-center gap-1 rounded-xl border px-2'
             )}
           >
-            <span className="text-base font-bold">{k.label}</span>
-            <span className="text-[10px] tracking-wider text-slate-400">{k.sub}</span>
+            <span className="text-sm font-bold">{k.label}</span>
+            <span className="text-[9px] tracking-wider text-slate-400">{k.sub}</span>
           </button>
         ))}
       </div>

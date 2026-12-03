@@ -4,7 +4,7 @@ import { parseJarFile, parseManifest } from '../storage/jarParser';
 import { InputManager } from '../input/inputManager';
 import { decodeKeyPacket, encodeKeyPacket } from '../remote/remoteTransport';
 import { computeRmsHash } from '../storage/saveVault';
-import { ALL_J2ME_KEYS } from '../emulator/types';
+import { ALL_J2ME_KEYS, getPhysicalSizeMm } from '../emulator/types';
 
 describe('JAR Manifest & Archive Parser', () => {
   it('parses standard MANIFEST.MF including multi-line continuations', () => {
@@ -92,5 +92,13 @@ describe('RMS Save Vault hashing', () => {
       'b.rms': new Uint8Array([1, 2, 3]),
     });
     expect(h1).toBe(h2);
+  });
+});
+
+describe('Physical phone screen sizing', () => {
+  it('computes exact Nokia 5300 XpressMusic 2.0-inch 240x320 dimensions in mm', () => {
+    const { widthMm, heightMm } = getPhysicalSizeMm(240, 320, 2.0);
+    expect(widthMm).toBeCloseTo(30.48, 2);
+    expect(heightMm).toBeCloseTo(40.64, 2);
   });
 });
