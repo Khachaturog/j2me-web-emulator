@@ -6,6 +6,26 @@
   #root {
     height: 100%;
     overscroll-behavior: none;
+    touch-action: manipulation;
+  }
+
+  /* Disable text selection, copy callout, and iOS magnifying loupe across the whole app */
+  html,
+  body,
+  #root,
+  #root * {
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  input[type="text"],
+  input[type="search"],
+  textarea {
+    user-select: text;
+    -webkit-user-select: text;
+    -webkit-touch-callout: default;
   }
 
   body {
@@ -25,6 +45,23 @@
   user-select: none;
   -webkit-user-select: none;
   -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Native transparent iOS switch overlay for direct Taptic Engine trigger (avoids display:none block) */
+.ios-haptic-switch {
+  appearance: auto;
+  -webkit-appearance: auto;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  opacity: 0.001;
+  cursor: pointer;
+  z-index: 2;
+  touch-action: none;
   -webkit-tap-highlight-color: transparent;
 }
 

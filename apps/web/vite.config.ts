@@ -16,7 +16,8 @@ export default defineConfig({
       manifest: {
         name: 'PocketJava — J2ME Эмулятор',
         short_name: 'PocketJava',
-        description: 'Веб-эмулятор Java-игр (J2ME) с надёжными RMS-сохранениями, геймпадом и телефоном-пультом',
+        description:
+          'Веб-эмулятор Java-игр (J2ME) с надёжными RMS-сохранениями, геймпадом и телефоном-пультом',
         theme_color: '#0b0f17',
         background_color: '#0b0f17',
         display: 'standalone',
@@ -33,23 +34,12 @@ export default defineConfig({
         ],
       },
       workbox: {
+        skipWaiting: true,
+        clientsClaim: true,
+        cleanupOutdatedCaches: true,
         maximumFileSizeToCacheInBytes: 10 * 1024 * 1024,
-        runtimeCaching: [
-          {
-            urlPattern: /^https:\/\/cjrtnc\.leaningtech\.com\/.*/i,
-            handler: 'CacheFirst',
-            options: {
-              cacheName: 'cheerpj-runtime-cache',
-              expiration: {
-                maxEntries: 60,
-                maxAgeSeconds: 60 * 60 * 24 * 30,
-              },
-              cacheableResponse: {
-                statuses: [0, 200],
-              },
-            },
-          },
-        ],
+        // Do NOT intercept cjrtnc.leaningtech.com here — CheerpJ requires native HTTP Range (206) support.
+        navigateFallbackDenylist: [/\/emulators\//, /\/ws/],
       },
     }),
   ],

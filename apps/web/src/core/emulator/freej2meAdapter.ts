@@ -20,7 +20,7 @@ declare global {
   }
 }
 
-const CHEERPJ_LOADER_URL = 'https://cjrtnc.leaningtech.com/5.0/loader.js';
+const CHEERPJ_LOADER_URL = 'https://cjrtnc.leaningtech.com/4.2/loader.js';
 const BASE_URL = import.meta.env.BASE_URL.endsWith('/')
   ? import.meta.env.BASE_URL
   : `${import.meta.env.BASE_URL}/`;
@@ -48,30 +48,86 @@ const KEY_TO_AWT: Record<J2MEKeyCode, { key: string; code: string; keyCode: numb
   NUM_9: { key: '9', code: 'Digit9', keyCode: 57 },
 };
 
-let cheerpjInitialized = false;
-let cheerpjLoadingPromise: Promise<void> | null = null;
+let cheerpjScriptPromise: Promise<void> | null = null;
+let cheerpjInitPromise: Promise<void> | null = null;
 let sharedDisplayEl: HTMLElement | null = null;
 
-function loadCheerpJScript(): Promise<void> {
-  if (cheerpjInitialized && window.cheerpjInit) return Promise.resolve();
-  if (cheerpjLoadingPromise) return cheerpjLoadingPromise;
+function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = window.setTimeout(() => reject(new Error(message)), ms);
+    promise.then(
+      (val) => {
+        window.clearTimeout(timer);
+        resolve(val);
+      },
+      (err) => {
+        window.clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
+}
 
-  cheerpjLoadingPromise = new Promise<void>((resolve, reject) => {
+function loadCheerpJScript(): Promise<void> {
+  if (typeof window.cheerpjInit === 'function') return Promise.resolve();
+  if (cheerpjScriptPromise) return cheerpjScriptPromise;
+
+  cheerpjScriptPromise = new Promise<void>((resolve, reject) => {
     const existing = document.querySelector(`script[src="${CHEERPJ_LOADER_URL}"]`);
-    if (existing && window.cheerpjInit) {
+    if (existing && typeof window.cheerpjInit === 'function') {
       resolve();
       return;
     }
     const script = document.createElement('script');
     script.src = CHEERPJ_LOADER_URL;
     script.async = true;
-    script.onload = () => resolve();
-    script.onerror = () =>
-      reject(new Error('Не удалось загрузить CheerpJ CDN (проверьте интернет-соединение)'));
+    script.onload = () => {
+      if (typeof window.cheerpjInit === 'function') {
+        resolve();
+      } else {
+        cheerpjScriptPromise = null;
+        reject(new Error('CheerpJ loader загружен, но cheerpjInit недоступен'));
+      }
+    };
+    script.onerror = () => {
+      cheerpjScriptPromise = null;
+      reject(new Error('Не удалось загрузить CheerpJ CDN (cjrtnc.leaningtech.com)'));
+    };
     document.head.appendChild(script);
   });
 
-  return cheerpjLoadingPromise;
+  return cheerpjScriptPromise;
+}
+
+function ensureCheerpJInitialized(): Promise<void> {
+  if (cheerpjInitPromise) return cheerpjInitPromise;
+
+  cheerpjInitPromise = (async () => {
+    await withTimeout(
+      loadCheerpJScript(),
+      15_000,
+      'Таймаут загрузки CheerpJ loader.js (проверьте сеть/VPN)'
+    );
+    if (!window.cheerpjInit) {
+      throw new Error('window.cheerpjInit не определён');
+    }
+    try {
+      await withTimeout(
+        window.cheerpjInit({ version: 8, status: 'none' }),
+        45_000,
+        'Таймаут инициализации CheerpJ WASM JVM (45 сек). Попробуйте обновить страницу.'
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      // If CheerpJ was already initialized in this window, treat as ready
+      if (!msg.toLowerCase().includes('already initialized')) {
+        cheerpjInitPromise = null;
+        throw err;
+      }
+    }
+  })();
+
+  return cheerpjInitPromise;
 }
 
 export async function checkFreeJ2MEJarAvailable(): Promise<boolean> {
@@ -106,8 +162,8 @@ export class FreeJ2MEAdapter implements EmulatorCore {
     this.container = container;
     this.emitStatus({
       state: 'initializing',
-      message: 'Проверка наличия FreeJ2ME-Plus...',
-      progress: 10,
+      message: '1/3 Проверка FreeJ2ME-Plus...',
+      progress: 15,
     });
 
     const hasFreeJ2ME = await checkFreeJ2MEJarAvailable();
@@ -122,15 +178,11 @@ export class FreeJ2MEAdapter implements EmulatorCore {
 
     this.emitStatus({
       state: 'initializing',
-      message: 'Загрузка WebAssembly JVM (CheerpJ 5.0)...',
-      progress: 35,
+      message: '2/3 Инициализация Java WASM (CheerpJ 4.2)...',
+      progress: 45,
     });
 
-    await loadCheerpJScript();
-    if (!cheerpjInitialized && window.cheerpjInit) {
-      await window.cheerpjInit({ version: 8, status: 'none' });
-      cheerpjInitialized = true;
-    }
+    await ensureCheerpJInitialized();
 
     this.emitStatus({
       state: 'idle',
@@ -151,8 +203,8 @@ export class FreeJ2MEAdapter implements EmulatorCore {
 
     this.emitStatus({
       state: 'loading',
-      message: 'Запуск FreeJ2ME-Plus и загрузка .jar...',
-      progress: 65,
+      message: '3/3 Запуск FreeJ2ME-Plus и загрузка .jar...',
+      progress: 80,
     });
 
     this.container.innerHTML = '';
@@ -160,7 +212,6 @@ export class FreeJ2MEAdapter implements EmulatorCore {
     host.className = 'w-full h-full flex items-center justify-center relative overflow-hidden';
     this.container.appendChild(host);
 
-    // CheerpJ keeps #cheerpjDisplay as a singleton across runs; re-attach if already created
     const existingDisplay =
       sharedDisplayEl ?? (document.getElementById('cheerpjDisplay') as HTMLElement | null);
     if (existingDisplay) {
@@ -186,7 +237,6 @@ export class FreeJ2MEAdapter implements EmulatorCore {
       progress: 100,
     });
 
-    // FreeJ2ME-Plus CLI: freej2me.jar <jar-uri> <fullscreen: 1|0> <width> <height> <scale>
     if (window.cheerpjRunJar) {
       void window
         .cheerpjRunJar(
@@ -276,7 +326,6 @@ export class FreeJ2MEAdapter implements EmulatorCore {
         this.onRmsChanged?.(this.currentGameId, rms);
       }
     }
-    // Detach shared CheerpJ display safely before clearing container
     if (sharedDisplayEl && sharedDisplayEl.parentElement) {
       sharedDisplayEl.parentElement.removeChild(sharedDisplayEl);
     }

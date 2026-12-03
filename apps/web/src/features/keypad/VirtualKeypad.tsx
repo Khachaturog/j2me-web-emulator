@@ -32,6 +32,29 @@ const T9_ROWS: Array<Array<{ code: J2MEKeyCode; label: string; sub: string }>> =
   ],
 ];
 
+/**
+ * Invisible native Safari <input type="checkbox" switch> overlay.
+ * Kept rendered (opacity: 0.001, NOT display: none) directly inside each keypad <label>
+ * so physical finger taps on iOS Safari / PWA directly toggle the native switch and fire Taptic Engine.
+ */
+const IosHapticSwitch: React.FC<{ enabled: boolean }> = ({ enabled }) => {
+  if (!enabled) return null;
+  return (
+    <input
+      type="checkbox"
+      // eslint-disable-next-line @typescript-eslint/ban-ts-comment
+      // @ts-expect-error Safari native switch attribute
+      switch=""
+      tabIndex={-1}
+      aria-hidden="true"
+      className="ios-haptic-switch"
+      onChange={() => {
+        // Native switch toggle fires Taptic Engine automatically on iOS
+      }}
+    />
+  );
+};
+
 export const VirtualKeypad: React.FC<VirtualKeypadProps> = ({
   onKeyDown,
   onKeyUp,
@@ -40,19 +63,22 @@ export const VirtualKeypad: React.FC<VirtualKeypadProps> = ({
 }) => {
   const { trigger, isSupported } = useWebHaptics();
   const pointerToKey = useRef<Map<number, J2MEKeyCode>>(new Map());
-  const dpadRef = useRef<HTMLDivElement | null>(null);
+  const dpadRef = useRef<HTMLLabelElement | null>(null);
   const [activeKeys, setActiveKeys] = useState<Set<J2MEKeyCode>>(() => new Set());
 
-  const fireHaptic = useCallback(
+  // Use native switch overlay on iOS/WebKit (when Vibration API is unsupported)
+  const useIosNativeSwitch = hapticsEnabled && !isSupported;
+
+  const fireAndroidHaptic = useCallback(
     (strength: 'light' | 'medium') => {
-      if (!hapticsEnabled) return;
+      if (!hapticsEnabled || !isSupported) return;
       try {
         void trigger(strength === 'light' ? 'selection' : 'medium');
       } catch {
-        // Ignore on unsupported contexts
+        // Ignore
       }
     },
-    [hapticsEnabled, trigger]
+    [hapticsEnabled, isSupported, trigger]
   );
 
   const syncVisualActive = useCallback(() => {
@@ -74,16 +100,11 @@ export const VirtualKeypad: React.FC<VirtualKeypadProps> = ({
       pointerToKey.current.set(pointerId, code);
       if (!alreadyHeld) {
         onKeyDown(code);
-        // On Android (Vibration API), fire immediately on pointerdown.
-        // On iOS Safari, web-haptics uses a hidden <input type="checkbox" switch> click
-        // which MUST execute inside a trusted native `onClick` event (no preventDefault on pointerdown).
-        if (isSupported) {
-          fireHaptic(strength);
-        }
+        fireAndroidHaptic(strength);
       }
       syncVisualActive();
     },
-    [fireHaptic, isSupported, onKeyDown, onKeyUp, syncVisualActive]
+    [fireAndroidHaptic, onKeyDown, onKeyUp, syncVisualActive]
   );
 
   const releasePointer = useCallback(
@@ -98,7 +119,6 @@ export const VirtualKeypad: React.FC<VirtualKeypadProps> = ({
     [onKeyUp, syncVisualActive]
   );
 
-  // Release any stuck keys on unmount
   useEffect(() => {
     const map = pointerToKey.current;
     return () => {
@@ -109,9 +129,6 @@ export const VirtualKeypad: React.FC<VirtualKeypadProps> = ({
     };
   }, [onKeyUp]);
 
-  /**
-   * Sliding thumb D-Pad resolution: lets players glide across Up/Down/Left/Right/Center seamlessly.
-   */
   const resolveDpadKey = (clientX: number, clientY: number): J2MEKeyCode => {
     const el = dpadRef.current;
     if (!el) return 'FIRE';
@@ -128,78 +145,57 @@ export const VirtualKeypad: React.FC<VirtualKeypadProps> = ({
     return dy < 0 ? 'UP' : 'DOWN';
   };
 
-  const handleDpadDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    // Do NOT call e.preventDefault() here so iOS Safari still fires trusted `onClick` for web-haptics
-    try {
-      e.currentTarget.setPointerCapture(e.pointerId);
-    } catch {
-      // Ignore if pointer capture is unavailable
-    }
+  const handleDpadDown = (e: React.PointerEvent<HTMLLabelElement>) => {
     const key = resolveDpadKey(e.clientX, e.clientY);
     pressPointerKey(e.pointerId, key, key === 'FIRE' ? 'medium' : 'light');
   };
 
-  const handleDpadMove = (e: React.PointerEvent<HTMLDivElement>) => {
+  const handleDpadMove = (e: React.PointerEvent<HTMLLabelElement>) => {
     if (!pointerToKey.current.has(e.pointerId)) return;
     e.preventDefault();
     const key = resolveDpadKey(e.clientX, e.clientY);
     pressPointerKey(e.pointerId, key, key === 'FIRE' ? 'medium' : 'light');
   };
 
-  const handleDpadUp = (e: React.PointerEvent<HTMLDivElement>) => {
+  const handleDpadUp = (e: React.PointerEvent<HTMLLabelElement>) => {
     releasePointer(e.pointerId);
   };
 
-  const handleDpadClick = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (!isSupported) {
-      const key = resolveDpadKey(e.clientX, e.clientY);
-      fireHaptic(key === 'FIRE' ? 'medium' : 'light');
-    }
-  };
-
   const makeKeyHandlers = (code: J2MEKeyCode, strength: 'light' | 'medium' = 'light') => ({
-    onPointerDown: (e: React.PointerEvent<HTMLButtonElement>) => {
-      // No e.preventDefault() and no setPointerCapture on regular buttons —
-      // CSS touch-action: none handles scroll/zoom while preserving pure native iOS `click`
-      // events required by web-haptics' hidden <input type="checkbox" switch> Taptic Engine trigger.
+    onPointerDown: (e: React.PointerEvent<HTMLLabelElement>) => {
       pressPointerKey(e.pointerId, code, strength);
     },
-    onPointerUp: (e: React.PointerEvent<HTMLButtonElement>) => {
+    onPointerUp: (e: React.PointerEvent<HTMLLabelElement>) => {
       releasePointer(e.pointerId);
     },
-    onPointerLeave: (e: React.PointerEvent<HTMLButtonElement>) => {
+    onPointerLeave: (e: React.PointerEvent<HTMLLabelElement>) => {
       releasePointer(e.pointerId);
     },
-    onPointerCancel: (e: React.PointerEvent<HTMLButtonElement>) => {
+    onPointerCancel: (e: React.PointerEvent<HTMLLabelElement>) => {
       releasePointer(e.pointerId);
-    },
-    onClick: () => {
-      if (!isSupported) {
-        fireHaptic(strength);
-      }
     },
   });
 
-  const btnClass = (code: J2MEKeyCode, extra = '') =>
-    `keypad-surface select-none transition-transform duration-75 active:scale-95 ${
+  const keyClass = (code: J2MEKeyCode, extra = '') =>
+    `keypad-surface relative cursor-pointer overflow-hidden select-none transition-transform duration-75 active:scale-95 ${
       activeKeys.has(code)
         ? 'bg-emerald-500/30 border-emerald-400 text-emerald-200 shadow-[0_0_12px_rgba(16,185,129,0.35)]'
         : 'bg-slate-800/90 border-slate-700/80 text-slate-100 hover:bg-slate-700/80'
     } ${extra}`;
 
   const dpadWidget = (
-    <div
+    <label
       ref={dpadRef}
       onPointerDown={handleDpadDown}
       onPointerMove={handleDpadMove}
       onPointerUp={handleDpadUp}
+      onPointerLeave={handleDpadUp}
       onPointerCancel={handleDpadUp}
-      onClick={handleDpadClick}
-      className="keypad-surface relative mx-auto h-28 w-28 sm:h-32 sm:w-32 rounded-full border-2 border-slate-700/90 bg-gradient-to-b from-slate-800 to-slate-900 shadow-inner"
+      className="keypad-surface relative mx-auto block h-28 w-28 sm:h-32 sm:w-32 cursor-pointer overflow-hidden rounded-full border-2 border-slate-700/90 bg-gradient-to-b from-slate-800 to-slate-900 shadow-inner"
       aria-label="Крестовина D-Pad"
-      role="group"
     >
-      {/* Directional indicators */}
+      <IosHapticSwitch enabled={useIosNativeSwitch} />
+
       <div
         className={`pointer-events-none absolute top-1.5 left-1/2 -translate-x-1/2 text-[11px] font-bold ${
           activeKeys.has('UP') ? 'text-emerald-400 scale-125' : 'text-slate-400'
@@ -229,7 +225,6 @@ export const VirtualKeypad: React.FC<VirtualKeypadProps> = ({
         ▶
       </div>
 
-      {/* Center OK / FIRE button */}
       <div
         className={`pointer-events-none absolute left-1/2 top-1/2 flex h-10 w-10 sm:h-11 sm:w-11 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border-2 text-[11px] font-bold ${
           activeKeys.has('FIRE')
@@ -239,86 +234,81 @@ export const VirtualKeypad: React.FC<VirtualKeypadProps> = ({
       >
         OK
       </div>
-    </div>
+    </label>
   );
 
   if (layout === 'landscape') {
     return (
       <div className="keypad-surface mx-auto grid w-full max-w-3xl grid-cols-[1fr_auto_1fr] items-center gap-2 rounded-2xl border border-slate-800 bg-slate-900/90 p-2">
-        {/* Left side: Soft Left + D-Pad */}
         <div className="flex flex-col items-center gap-1.5">
-          <button
-            type="button"
+          <label
             {...makeKeyHandlers('SOFT_LEFT', 'medium')}
-            className={btnClass('SOFT_LEFT', 'w-24 rounded-lg border px-2 py-1 text-[11px] font-semibold')}
+            className={keyClass(
+              'SOFT_LEFT',
+              'flex w-24 items-center justify-center rounded-lg border px-2 py-1 text-[11px] font-semibold'
+            )}
           >
-            Левый софт
-          </button>
+            <IosHapticSwitch enabled={useIosNativeSwitch} />
+            <span className="pointer-events-none">Левый софт</span>
+          </label>
           {dpadWidget}
         </div>
 
-        {/* Center mini quick-keys */}
         <div className="flex flex-col gap-1.5">
-          <button
-            type="button"
-            {...makeKeyHandlers('STAR', 'light')}
-            className={btnClass('STAR', 'h-9 w-9 rounded-lg border text-sm font-bold')}
-          >
-            *
-          </button>
-          <button
-            type="button"
-            {...makeKeyHandlers('NUM_0', 'light')}
-            className={btnClass('NUM_0', 'h-9 w-9 rounded-lg border text-sm font-bold')}
-          >
-            0
-          </button>
-          <button
-            type="button"
-            {...makeKeyHandlers('POUND', 'light')}
-            className={btnClass('POUND', 'h-9 w-9 rounded-lg border text-sm font-bold')}
-          >
-            #
-          </button>
-        </div>
-
-        {/* Right side: Soft Right + Action + 1-9 */}
-        <div className="flex flex-col items-center gap-1.5">
-          <div className="flex gap-1.5">
-            <button
-              type="button"
-              {...makeKeyHandlers('FIRE', 'medium')}
-              className={btnClass(
-                'FIRE',
-                'w-16 rounded-lg border px-2 py-1 text-[11px] font-bold text-emerald-300'
+          {(['STAR', 'NUM_0', 'POUND'] as const).map((code, idx) => (
+            <label
+              key={code}
+              {...makeKeyHandlers(code, 'light')}
+              className={keyClass(
+                code,
+                'flex h-9 w-9 items-center justify-center rounded-lg border text-sm font-bold'
               )}
             >
-              Огонь
-            </button>
-            <button
-              type="button"
-              {...makeKeyHandlers('SOFT_RIGHT', 'medium')}
-              className={btnClass('SOFT_RIGHT', 'w-24 rounded-lg border px-2 py-1 text-[11px] font-semibold')}
+              <IosHapticSwitch enabled={useIosNativeSwitch} />
+              <span className="pointer-events-none">{idx === 0 ? '*' : idx === 1 ? '0' : '#'}</span>
+            </label>
+          ))}
+        </div>
+
+        <div className="flex flex-col items-center gap-1.5">
+          <div className="flex gap-1.5">
+            <label
+              {...makeKeyHandlers('FIRE', 'medium')}
+              className={keyClass(
+                'FIRE',
+                'flex w-16 items-center justify-center rounded-lg border px-2 py-1 text-[11px] font-bold text-emerald-300'
+              )}
             >
-              Правый софт
-            </button>
+              <IosHapticSwitch enabled={useIosNativeSwitch} />
+              <span className="pointer-events-none">Огонь</span>
+            </label>
+            <label
+              {...makeKeyHandlers('SOFT_RIGHT', 'medium')}
+              className={keyClass(
+                'SOFT_RIGHT',
+                'flex w-24 items-center justify-center rounded-lg border px-2 py-1 text-[11px] font-semibold'
+              )}
+            >
+              <IosHapticSwitch enabled={useIosNativeSwitch} />
+              <span className="pointer-events-none">Правый софт</span>
+            </label>
           </div>
           <div className="grid grid-cols-3 gap-1">
             {T9_ROWS.slice(0, 3)
               .flat()
               .map((k) => (
-                <button
+                <label
                   key={k.code}
-                  type="button"
                   {...makeKeyHandlers(k.code, 'light')}
-                  className={btnClass(
+                  className={keyClass(
                     k.code,
                     'flex h-9 w-12 flex-col items-center justify-center rounded-lg border leading-none'
                   )}
                 >
-                  <span className="text-xs font-bold">{k.label}</span>
-                  <span className="text-[8px] text-slate-400">{k.sub}</span>
-                </button>
+                  <IosHapticSwitch enabled={useIosNativeSwitch} />
+                  <span className="pointer-events-none text-xs font-bold">{k.label}</span>
+                  <span className="pointer-events-none text-[8px] text-slate-400">{k.sub}</span>
+                </label>
               ))}
           </div>
         </div>
@@ -326,57 +316,57 @@ export const VirtualKeypad: React.FC<VirtualKeypadProps> = ({
     );
   }
 
-  // Classic Portrait Phone Keypad (compact so buttons ALWAYS fit first in browser & PWA)
+  // Classic Portrait Phone Keypad
   return (
     <div className="keypad-surface mx-auto w-full max-w-[340px] rounded-2xl border border-slate-800 bg-slate-900/95 p-2.5 shadow-2xl">
-      {/* Top cluster: Soft Left — D-Pad — Soft Right */}
       <div className="mb-2 grid grid-cols-[1fr_auto_1fr] items-center gap-2">
         <div className="flex flex-col gap-1">
-          <button
-            type="button"
+          <label
             {...makeKeyHandlers('SOFT_LEFT', 'medium')}
-            className={btnClass(
+            className={keyClass(
               'SOFT_LEFT',
               'flex h-10 items-center justify-center rounded-xl border text-xs font-semibold'
             )}
           >
-            —
-          </button>
+            <IosHapticSwitch enabled={useIosNativeSwitch} />
+            <span className="pointer-events-none">—</span>
+          </label>
           <span className="text-center text-[10px] leading-none text-slate-500">Меню / Выб.</span>
         </div>
 
         {dpadWidget}
 
         <div className="flex flex-col gap-1">
-          <button
-            type="button"
+          <label
             {...makeKeyHandlers('SOFT_RIGHT', 'medium')}
-            className={btnClass(
+            className={keyClass(
               'SOFT_RIGHT',
               'flex h-10 items-center justify-center rounded-xl border text-xs font-semibold'
             )}
           >
-            —
-          </button>
+            <IosHapticSwitch enabled={useIosNativeSwitch} />
+            <span className="pointer-events-none">—</span>
+          </label>
           <span className="text-center text-[10px] leading-none text-slate-500">Сохр. / Назад</span>
         </div>
       </div>
 
-      {/* Classic 3x4 T9 Grid */}
       <div className="grid grid-cols-3 gap-1.5">
         {T9_ROWS.flat().map((k) => (
-          <button
+          <label
             key={k.code}
-            type="button"
             {...makeKeyHandlers(k.code, 'light')}
-            className={btnClass(
+            className={keyClass(
               k.code,
-              'flex h-10 sm:h-11 items-baseline justify-center gap-1 rounded-xl border px-2'
+              'flex h-10 sm:h-11 items-baseline justify-center gap-1 rounded-xl border px-2 pt-2'
             )}
           >
-            <span className="text-sm font-bold">{k.label}</span>
-            <span className="text-[9px] tracking-wider text-slate-400">{k.sub}</span>
-          </button>
+            <IosHapticSwitch enabled={useIosNativeSwitch} />
+            <span className="pointer-events-none text-sm font-bold">{k.label}</span>
+            <span className="pointer-events-none text-[9px] tracking-wider text-slate-400">
+              {k.sub}
+            </span>
+          </label>
         ))}
       </div>
     </div>
