@@ -24,10 +24,10 @@ declare global {
 const BASE_URL = import.meta.env.BASE_URL.endsWith('/')
   ? import.meta.env.BASE_URL
   : `${import.meta.env.BASE_URL}/`;
-// In production, load CheerpJ via our same-origin reverse proxy (/java/cheerpj/loader.js)
-// so iOS Safari ITP & mobile carriers never block cjrtnc.leaningtech.com or its c.html iframe.
+// In production, load CheerpJ via our same-origin reverse proxy (/cheerpj/loader.js)
+// outside the /java/ PWA Service Worker scope so neither old SW caches nor iOS ITP / mobile ISPs interfere.
 const CHEERPJ_LOADER_URL = import.meta.env.PROD
-  ? `${BASE_URL}cheerpj/loader.js`
+  ? '/cheerpj/loader.js'
   : 'https://cjrtnc.leaningtech.com/4.2/loader.js';
 const FREEJ2ME_JAR_URL = `${BASE_URL}emulators/freej2me/freej2me.jar`;
 

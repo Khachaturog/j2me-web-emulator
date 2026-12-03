@@ -44,10 +44,17 @@ handle_path /java/ws* {
 	reverse_proxy 127.0.0.1:8787
 }
 
-handle_path /java/cheerpj/* {
+handle_path /cheerpj/* {
 	rewrite * /4.2{uri}
 	reverse_proxy https://cjrtnc.leaningtech.com {
 		header_up Host cjrtnc.leaningtech.com
+		header_up -X-Forwarded-For
+		header_up -X-Forwarded-Host
+		transport http {
+			tls_server_name cjrtnc.leaningtech.com
+			versions 1.1
+			keepalive 30s
+		}
 	}
 }
 
