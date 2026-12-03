@@ -50,10 +50,11 @@ handle_path /cheerpj/* {
 		header_up Host cjrtnc.leaningtech.com
 		header_up -X-Forwarded-For
 		header_up -X-Forwarded-Host
+		header_down Location ^https://cjrtnc\.leaningtech\.com/4\.2/ /cheerpj/
 		transport http {
 			tls_server_name cjrtnc.leaningtech.com
 			versions 1.1
-			keepalive 30s
+			keepalive off
 		}
 	}
 }
