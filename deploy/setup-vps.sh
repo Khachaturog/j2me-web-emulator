@@ -44,6 +44,13 @@ handle_path /java/ws* {
 	reverse_proxy 127.0.0.1:8787
 }
 
+handle_path /java/cheerpj/* {
+	rewrite * /4.2{uri}
+	reverse_proxy https://cjrtnc.leaningtech.com {
+		header_up Host cjrtnc.leaningtech.com
+	}
+}
+
 handle_path /java/* {
 	root * /opt/j2me-web-emulator/apps/web/dist
 	try_files {path} /index.html

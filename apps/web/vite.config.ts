@@ -38,8 +38,8 @@ export default defineConfig({
         clientsClaim: true,
         cleanupOutdatedCaches: true,
         maximumFileSizeToCacheInBytes: 10 * 1024 * 1024,
-        // Do NOT intercept cjrtnc.leaningtech.com here — CheerpJ requires native HTTP Range (206) support.
-        navigateFallbackDenylist: [/\/emulators\//, /\/ws/],
+        // Do NOT intercept CheerpJ (/cheerpj/ or cjrtnc.leaningtech.com) — requires native HTTP Range (206).
+        navigateFallbackDenylist: [/\/emulators\//, /\/cheerpj\//, /\/ws/],
       },
     }),
   ],

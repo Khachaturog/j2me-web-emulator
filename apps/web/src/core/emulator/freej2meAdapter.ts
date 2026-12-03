@@ -12,6 +12,7 @@ declare global {
       version?: number;
       status?: 'default' | 'splash' | 'none';
       disableScaling?: boolean;
+      javaProperties?: string[];
     }) => Promise<void>;
     cheerpjCreateDisplay?: (width: number, height: number, parent?: HTMLElement) => HTMLElement;
     cheerpjRunJar?: (jarPath: string, ...args: string[]) => Promise<number>;
@@ -20,10 +21,14 @@ declare global {
   }
 }
 
-const CHEERPJ_LOADER_URL = 'https://cjrtnc.leaningtech.com/4.2/loader.js';
 const BASE_URL = import.meta.env.BASE_URL.endsWith('/')
   ? import.meta.env.BASE_URL
   : `${import.meta.env.BASE_URL}/`;
+// In production, load CheerpJ via our same-origin reverse proxy (/java/cheerpj/loader.js)
+// so iOS Safari ITP & mobile carriers never block cjrtnc.leaningtech.com or its c.html iframe.
+const CHEERPJ_LOADER_URL = import.meta.env.PROD
+  ? `${BASE_URL}cheerpj/loader.js`
+  : 'https://cjrtnc.leaningtech.com/4.2/loader.js';
 const FREEJ2ME_JAR_URL = `${BASE_URL}emulators/freej2me/freej2me.jar`;
 
 const KEY_TO_AWT: Record<J2MEKeyCode, { key: string; code: string; keyCode: number }> = {
@@ -113,7 +118,12 @@ function ensureCheerpJInitialized(): Promise<void> {
     }
     try {
       await withTimeout(
-        window.cheerpjInit({ version: 8, status: 'none' }),
+        window.cheerpjInit({
+          version: 8,
+          status: 'none',
+          // FreeJ2ME-Plus requires ISO_8859_1; otherwise it tries to fork /bin/java to restart itself
+          javaProperties: ['file.encoding=ISO_8859_1'],
+        }),
         45_000,
         'Таймаут инициализации CheerpJ WASM JVM (45 сек). Попробуйте обновить страницу.'
       );
