@@ -36,43 +36,43 @@ systemctl daemon-reload
 systemctl enable pocketjava-signaling.service
 systemctl restart pocketjava-signaling.service
 
-echo "=== 3. Настройка сниппета /etc/caddy/pocketjava.caddy ==="
+echo "=== 3. Настройка маршрутов /etc/caddy/pocketjava.caddy ==="
 cat >/etc/caddy/pocketjava.caddy <<'EOF'
-(pocketjava_routes) {
-	redir /java /java/ 308
+redir /java /java/ 308
 
-	handle_path /java/ws* {
-		reverse_proxy 127.0.0.1:8787
-	}
+handle_path /java/ws* {
+	reverse_proxy 127.0.0.1:8787
+}
 
-	handle_path /java/* {
-		root * /opt/j2me-web-emulator/apps/web/dist
-		try_files {path} /index.html
-		file_server
-	}
+handle_path /java/* {
+	root * /opt/j2me-web-emulator/apps/web/dist
+	try_files {path} /index.html
+	file_server
 }
 EOF
 
-echo "=== 4. Безопасное подключение сниппета в Caddy (без перезаписи других сайтов) ==="
-if ! grep -q "import /etc/caddy/pocketjava.caddy" /etc/caddy/Caddyfile; then
-  printf '\nimport /etc/caddy/pocketjava.caddy\n' >> /etc/caddy/Caddyfile
-fi
-
-if [ -f /etc/caddy/digital-garden.caddy ]; then
-  if ! grep -q "import pocketjava_routes" /etc/caddy/digital-garden.caddy; then
-    python3 - <<'PY'
+echo "=== 4. Безопасное подключение /java в khachatur.ru (без перезаписи других сайтов) ==="
+python3 - <<'PY'
 from pathlib import Path
 
-p = Path('/etc/caddy/digital-garden.caddy')
-text = p.read_text(encoding='utf-8')
-target = 'khachatur.ru {\n'
-replacement = 'khachatur.ru {\n\timport pocketjava_routes\n'
-if target not in text:
-    raise SystemExit('Could not find khachatur.ru block in /etc/caddy/digital-garden.caddy')
-p.write_text(text.replace(target, replacement, 1), encoding='utf-8')
+main_cfg = Path('/etc/caddy/Caddyfile')
+main_text = main_cfg.read_text(encoding='utf-8')
+cleaned_main = main_text.replace('\nimport /etc/caddy/pocketjava.caddy\n', '\n').replace('import /etc/caddy/pocketjava.caddy\n', '')
+if cleaned_main != main_text:
+    main_cfg.write_text(cleaned_main, encoding='utf-8')
+
+dg = Path('/etc/caddy/digital-garden.caddy')
+if dg.exists():
+    text = dg.read_text(encoding='utf-8')
+    text = text.replace('\timport pocketjava_routes\n', '')
+    if 'import /etc/caddy/pocketjava.caddy' not in text:
+        target = 'khachatur.ru {\n'
+        replacement = 'khachatur.ru {\n\timport /etc/caddy/pocketjava.caddy\n'
+        if target not in text:
+            raise SystemExit('Could not find khachatur.ru block in /etc/caddy/digital-garden.caddy')
+        text = text.replace(target, replacement, 1)
+    dg.write_text(text, encoding='utf-8')
 PY
-  fi
-fi
 
 caddy validate --config /etc/caddy/Caddyfile
 systemctl reload caddy || systemctl restart caddy
